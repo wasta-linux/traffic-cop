@@ -4,7 +4,7 @@ Layout::
 
     +---------------------------------------------------------------+
     | Shaping traffic on wlp0s20f3                  [ Limits on ]   |  <- slate band
-    | Traffic Cop 2.0.0                                             |
+    | Traffic Cop 2.0.1                                             |
     +---------------------------------------------------------------+
     | (o) Firefox    v [##########--------]  45.8 / 70 kB/s  31.2 MB |  <- white
     |                ^ [#-----------------]   2.5 / 50 kB/s   1.2 MB |
@@ -19,6 +19,11 @@ its download bar above its upload bar, marked with arrows. The rate text is
 "rate / limit unit" and the dim figure after it the total since the daemon
 started. Apart from the header, the table has no words, so it reads the
 same in any language.
+
+The app list scrolls under the fixed header: it sits in a canvas (a frame
+can't scroll), which opens tall enough for the apps, up to 60% of the
+screen. The scrollbar shows only when the list doesn't fit, and the mouse
+wheel scrolls it from anywhere over the window.
 
 The window polls the daemon through ``Client`` (``usage`` every second,
 ``status`` every few seconds) and redraws from ``model.build_view``. If the
@@ -85,6 +90,8 @@ THEME = "alt"
 RATE_MIN_WIDTH = 130  # pixels; fits "118.4 / 125 kB/s" in Andika 10
 TOTAL_MIN_WIDTH = 70  # fits "210.4 MB"
 ROW_GAP = 8  # pixels on each side of the rule between apps
+MAX_TABLE_SHARE = 0.6  # the app list's starting height, at most, of the screen's
+SCROLL_STEP = 20  # pixels per wheel notch, about a line of text
 DOT = 12  # running indicator, pixels
 ARROWS = {"down": "\u2193", "up": "\u2191"}  # in Andika
 # Table columns
@@ -221,6 +228,17 @@ def _style(root: tk.Tk) -> ttk.Style:
         fieldbackground=[("disabled", TROUGH), ("readonly", TROUGH)],
     )
     style.map("Dialog.TEntry", fieldbackground=[("disabled", TROUGH)])
+    # The app list's scrollbar: a pale thumb on the bars' trough colour, so
+    # it reads as part of the table rather than a grey Tk widget.
+    style.configure(
+        "Vertical.TScrollbar",
+        background=SLATE_PALE,
+        troughcolor=TROUGH,
+        arrowcolor=SLATE,
+        borderwidth=0,
+        relief="flat",
+    )
+    style.map("Vertical.TScrollbar", background=[("active", DIM)])
     return style
 
 
@@ -385,9 +403,42 @@ class MainWindow:
         self.may_change = editor.may_change()
         self.dialog: AppDialog | None = None
 
-        self.table = ttk.Frame(root, padding=(16, 10, 16, 12))
-        self.table.grid(row=1, column=0, sticky="nsew")
+        # The app list scrolls under the fixed header: Tk sizes a window to
+        # its contents, so with many apps it grew past the screen. A frame
+        # can't scroll, so the table sits in a canvas (see _fit_table).
+        body = ttk.Frame(root)
+        body.grid(row=1, column=0, sticky="nsew")
         root.rowconfigure(1, weight=1)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        self.canvas = tk.Canvas(
+            body,
+            background=WHITE,
+            highlightthickness=0,
+            borderwidth=0,
+            yscrollincrement=SCROLL_STEP,
+        )
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.scrollbar = ttk.Scrollbar(
+            body, orient="vertical", command=self.canvas.yview
+        )
+        self.scrollbar.grid(row=0, column=1, sticky="ns")
+        self.scrollbar.grid_remove()  # shown only when the list doesn't fit
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.table = ttk.Frame(self.canvas, padding=(16, 10, 16, 12))
+        self._table_item = self.canvas.create_window(
+            0, 0, window=self.table, anchor="nw"
+        )
+        # The window opens tall enough for its apps, as before, but no
+        # taller than this; beyond it, the list scrolls.
+        self._max_height = int(root.winfo_screenheight() * MAX_TABLE_SHARE)
+        self.canvas.bind("<Configure>", self._on_canvas_resized)
+        self.table.bind("<Configure>", lambda e: self._fit_table())
+        # Tk 8.6 on X11 sends the wheel as buttons 4 and 5; Tk 8.7 and 9
+        # send <MouseWheel> there too. bind_all, since the pointer is
+        # usually over a bar or label, not the canvas itself.
+        for sequence in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+            root.bind_all(sequence, self._on_wheel, add="+")
         # The bars take the spare width; the text columns have fixed minimums,
         # so a bar's length follows the window, not the numbers beside it.
         self.table.columnconfigure(C_BAR, weight=1)
@@ -704,6 +755,52 @@ class MainWindow:
     def _report(self, reply: Reply) -> None:
         if not reply.ok:
             messagebox.showerror("Traffic Cop", self._message(reply), parent=self.root)
+
+    # --- Scrolling the app list ----------------------------------------------------
+
+    def _fit_table(self) -> None:
+        """Follow the table's size: the scroll range, and the canvas's own size.
+
+        The canvas asks for the table's width and its height up to
+        ``_max_height``, so the window opens fitting its apps as it did
+        before the canvas. Once the user resizes the window, Tk keeps their
+        size and the list scrolls within it.
+        """
+        height = self.table.winfo_reqheight()
+        self.canvas.configure(
+            scrollregion=(0, 0, 0, height),
+            width=self.table.winfo_reqwidth(),
+            height=min(height, self._max_height),
+        )
+        self._show_scrollbar_if_needed()
+
+    def _on_canvas_resized(self, event: tk.Event) -> None:
+        # The table takes the canvas's full width, so the bars still stretch.
+        self.canvas.itemconfigure(self._table_item, width=event.width)
+        self._show_scrollbar_if_needed()
+
+    def _show_scrollbar_if_needed(self) -> None:
+        if self.table.winfo_reqheight() > self.canvas.winfo_height():
+            self.scrollbar.grid()
+        else:
+            self.scrollbar.grid_remove()
+            self.canvas.yview_moveto(0)  # don't leave a short list scrolled away
+
+    def _on_wheel(self, event: tk.Event) -> None:
+        """Scroll the list for a wheel turn anywhere over the main window.
+
+        Bound with ``bind_all``, so it also hears the dialogs: those (and
+        Tk's own menus, whose widget comes as a string) are left alone.
+        """
+        widget = event.widget
+        if not isinstance(widget, tk.Misc) or widget.winfo_toplevel() is not self.root:
+            return
+        if not self.scrollbar.winfo_ismapped():
+            return  # it all fits
+        if event.num == 4 or (event.num != 5 and event.delta > 0):
+            self.canvas.yview_scroll(-1, "units")
+        else:
+            self.canvas.yview_scroll(1, "units")
 
     # --- Drawing -----------------------------------------------------------------
 
