@@ -4,10 +4,22 @@
 real root, so nftables, tc, ifb and the daemon can all be exercised for real
 and vanish when the code exits. ``run`` executes a snippet there (after
 ``PRELUDE``, which sets up a fake WAN) and returns the JSON it prints last.
+
+Ubuntu (23.10 on) refuses this by default: AppArmor's
+``kernel.apparmor_restrict_unprivileged_userns = 1`` moves ``unshare`` into
+the ``unprivileged_userns`` profile, which drops its capabilities, so
+writing ``/proc/self/uid_map`` fails with "Operation not permitted" (the
+kernel log shows ``apparmor="DENIED" operation="capable"
+profile="unprivileged_userns"``). Turn it off just for the run
+(``USERNS_HINT``); it comes back on at reboot anyway. Running pytest with
+sudo doesn't work: as root, ``unshare -r`` maps only uid 0, so root inside
+loses its override on the user's files and can't enter a 750 home folder
+(Ubuntu's default) to start the venv's Python.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import shutil
 import subprocess
@@ -62,6 +74,15 @@ def result(value):
 '''
 
 
+USERNS_HINT = """\
+On Ubuntu, AppArmor blocks unprivileged user namespaces by default. Turn that
+off for the run, as yourself (not with sudo), then back on:
+    sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+    pytest -m integration
+    sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1"""
+
+
+@functools.cache  # a subprocess; every test asks
 def available() -> str | None:
     """Why these tests can't run here, or None if they can."""
     if shutil.which("unshare") is None:
@@ -73,7 +94,10 @@ def available() -> str | None:
     )
     if probe.returncode != 0:
         return (
-            "no user namespaces or no python3-nftables: " + probe.stderr.strip()[-200:]
+            "no user namespaces or no python3-nftables: "
+            + probe.stderr.strip()[-200:]
+            + "\n"
+            + USERNS_HINT
         )
     return None
 

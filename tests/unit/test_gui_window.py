@@ -48,6 +48,39 @@ def test_window_shows_status_and_rows():
         client.close()
 
 
+def test_long_app_list_scrolls():
+    many = [
+        {"name": f"App {i}", "download": 8000, "upload": 8000, "units": []}
+        for i in range(30)
+    ]
+    answers = {"status": {**STATUS, "apps": many}, "usage": USAGE}
+    client = Client(Path("/x"), lambda cmd, args, path: answers[cmd])
+    root = tk.Tk()
+    try:
+        window = MainWindow(root, client)
+        pump(root, client)
+        assert len(window._rows) == 30
+        # It opens no taller than the cap, with a scrollbar for the rest.
+        assert root.winfo_height() < root.winfo_screenheight()
+        assert window.canvas.winfo_height() < window.table.winfo_reqheight()
+        assert window.scrollbar.winfo_ismapped()
+        event = tk.Event()
+        event.widget, event.num, event.delta = window._rows["App 3"].name, 5, 0
+        window._on_wheel(event)
+        root.update()
+        assert window.canvas.yview()[0] > 0
+        # A short list fits: no scrollbar, scrolled back to the top.
+        answers["status"] = STATUS
+        root.geometry("")  # let the window follow its contents again
+        pump(root, client, 3.5)  # the status poll comes every 3 s
+        assert list(window._rows) == ["Firefox", "Zoom", "Busy"]
+        assert not window.scrollbar.winfo_ismapped()
+        assert window.canvas.yview()[0] == 0
+    finally:
+        root.destroy()
+        client.close()
+
+
 def test_switch_disabled_without_the_daemon():
     def unreachable(cmd: str, args: Any, path: Any) -> Any:
         raise FileNotFoundError(path)
