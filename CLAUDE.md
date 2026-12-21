@@ -447,12 +447,30 @@ python3 -m venv --system-site-packages .venv && . .venv/bin/activate
 pip install -e '.[dev]'
 ruff format src tests && ruff check src tests
 pytest -m "not integration"
-pytest -m integration               # no sudo: runs in `unshare -rn` namespaces
+pytest -m integration               # as yourself, not sudo: `unshare -rn` namespaces
+                                    # (Ubuntu: needs the AppArmor change below)
 sudo .venv/bin/traffic-copd -v      # sudo resets PATH, so use the full path
                                     # (dev paths: /var/lib/traffic-cop-dev, /run/traffic-cop-dev)
 .venv/bin/traffic-cop --socket /var/snap/wasta-traffic-cop/common/traffic-cop.sock
                                     # source GUI against the installed snap's daemon
 ```
+
+**Integration tests and AppArmor.** Ubuntu blocks unprivileged user
+namespaces by default (`kernel.apparmor_restrict_unprivileged_userns = 1`,
+from `/usr/lib/sysctl.d/10-apparmor.conf`): `unshare -rn` fails with
+`write failed /proc/self/uid_map: Operation not permitted`. Turn it off for
+the run, then back on (a reboot also restores it):
+
+```bash
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+pytest -m integration
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+```
+
+`sudo pytest` doesn't work instead: root's namespace maps only uid 0, so it
+can't enter the 750 home folder to start the venv's Python. Selected with
+`-m`, the tests error out (with these commands) when namespaces aren't
+available; a plain `pytest` skips them. See `tests/integration/netns.py`.
 
 ## Debugging
 

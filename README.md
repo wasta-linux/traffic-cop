@@ -161,6 +161,7 @@ python3 -m venv --system-site-packages .venv && . .venv/bin/activate
 pip install -e '.[dev]'
 pytest -m "not integration"     # unit tests
 pytest -m integration           # real nft/tc in a network namespace; no sudo
+                                # (Ubuntu: see "Integration tests" in CLAUDE.md)
 snapcraft pack                  # build the snap (uses LXD)
 ```
 More notes for developers are in [CLAUDE.md](CLAUDE.md).

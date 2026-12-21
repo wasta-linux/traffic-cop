@@ -7,10 +7,25 @@ import pytest
 
 from tests.integration import netns
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(netns.available() is not None, reason=str(netns.available())),
-]
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def namespaces(request: pytest.FixtureRequest) -> None:
+    """Fail, not skip, when these tests were asked for but can't run.
+
+    A skip only shows as an "s" in a green run, so ``pytest -m integration``
+    could pass without testing anything (it may have, for a while, after
+    the AppArmor restriction came back at a reboot; see netns.py). Any
+    ``-m`` that selects these tests means they were wanted; a plain
+    ``pytest`` still skips, so a quick full run works anywhere.
+    """
+    why = netns.available()
+    if why is None:
+        return
+    if request.config.option.markexpr:
+        pytest.fail(why, pytrace=False)
+    pytest.skip(why)
 
 
 def test_nft_marks_and_counts_an_apps_traffic():
