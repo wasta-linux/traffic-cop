@@ -2,9 +2,9 @@
 
 Repo: https://github.com/wasta-linux/traffic-cop. The 2.x rewrite is on
 `main` (merged from `snap`, PR #1; the indicator, PR #2; window and
-indicator in one process, PR #3). Current work branch: `release-2.0.0`.
+indicator in one process, PR #3). Current work branch: `release-2.0.1`.
 
-Version: 2.0.0, so the snap builds with grade `stable` (see "Releasing").
+Version: 2.0.1, so the snap builds with grade `stable` (see "Releasing").
 It doesn't wait for the store's auto-connect grant (see "Store review"):
 until that comes, a store install's daemon dies at startup, and the window
 and CLI show the command that connects what's missing (see "Missing
@@ -14,14 +14,16 @@ first (`sudo apt purge traffic-cop`); no transitional deb, and the snap
 doesn't look for it. Both running at once would probably fight over the
 WAN's root qdisc (not verified).
 
-## Current state (2026-11-01)
+## Current state (2026-12-21)
 
-- Daemon, CLI, GUI and tray indicator are done and tested (422 unit tests;
+- Daemon, CLI, GUI and tray indicator are done and tested (423 unit tests;
   integration tests in network namespaces).
-- The snap `wasta-traffic-cop` is registered (publisher `n8marti`), and
-  revision 2 (2.0.0.dev0) is on `latest/edge`.
-- Releasing 2.0.0 (see "Releasing"): version bumped on `release-2.0.0`;
-  next, merge, then candidate, test on a fresh VM, and stable.
+- The snap `wasta-traffic-cop` is registered (publisher `n8marti`).
+  2.0.0 is on every `latest` channel, stable included (revision 13 amd64,
+  12 arm64), and tagged `v2.0.0` (on the merge commit of PR #7).
+- Releasing 2.0.1 (see "Releasing"): the main window's app list now
+  scrolls (see "GUI notes"); version bumped on `release-2.0.1`; next,
+  merge, then candidate, test, and stable.
 - The store request for auto-connecting `network-control`,
   `firewall-control` and `system-observe` (see "Store review") has been made;
   waiting on a response.
@@ -372,7 +374,7 @@ traffic-cop/
 ├── pyproject.toml
 ├── README.md, screenshot.png       # user-facing docs (screenshot: cropped GUI, English)
 ├── src/trafficcop/
-│   ├── __init__.py                 # __version__ = "2.0.0"
+│   ├── __init__.py                 # __version__ = "2.0.1"
 │   ├── common/
 │   │   ├── config.py               # schema, load/validate/dump, rate parsing
 │   │   ├── paths.py                # snap vs development locations; the only place that knows
@@ -525,6 +527,12 @@ colour barely shows on it); in the dialog, drop-downs and read-only fields
 are one grey darker (TROUGH) so they don't vanish into it. One row per app: download bar above upload
 bar, with ↓/↑ arrows and "rate / limit" text. Header button: "Limits on" /
 paused. The editor is read-only for non-admins (`editor.may_change`).
+The app list scrolls under the fixed header (added 2026-12-21; before, many
+apps pushed the window past the screen): the table frame sits in a
+`tk.Canvas`, which asks for the table's height up to 60% of the screen
+(`MAX_TABLE_SHARE`); the scrollbar shows only when the list doesn't fit;
+the wheel (`<Button-4/5>` in Tk 8.6, `<MouseWheel>` in 8.7+, via
+`bind_all`) scrolls it only over the main window, not the dialogs.
 
 ## Indicator design
 
